@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  EventDrop configuration.
+  Any element with TYPE="CLEARTEXT" and a value is encrypted the next time the jar starts and rewritten as TYPE="ENCRYPTED".
+  Leave a CLEARTEXT value empty if you don't use it yet; it stays CLEARTEXT until you fill it in.
+-->
+<API xmlns="urn:flexicore.flexicore" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:flexicore.flexicore xsd/conf.schema.xsd">
+  <UNDERTOW DISPLAY_ENDPOINTS="YES" IO_THREAD_POOL="4" WORKER_THREAD_POOL="64">
+    <PORT REST="9010"/>
+    <HOST REST="0.0.0.0"/>
+    <BASE_PATH PORTAL="/portal" REST="/api/rest"/>
+    <!-- Public address guests reach. This is what is encoded in the QR codes. -->
+    <PUBLIC_URL>http://localhost:9010</PUBLIC_URL>
+    <!-- YES only if behind nginx / a load balancer that sets X-Forwarded-For -->
+    <TRUST_PROXY_HEADERS>NO</TRUST_PROXY_HEADERS>
+    <!-- Comma separated. Origins of other platforms that call the API from a browser, plus the Vite dev server. -->
+    <CORS_ALLOWED_ORIGINS>http://localhost:5173</CORS_ALLOWED_ORIGINS>
+    <!-- Built React app (frontend/dist is copied here by build.sh) -->
+    <PORTAL_DIRECTORY>portal</PORTAL_DIRECTORY>
+  </UNDERTOW>
+
+  <DB>
+    <HOST>localhost</HOST>
+    <PORT>5432</PORT>
+    <DATABASE_NAME TYPE="CLEARTEXT">eventdrop</DATABASE_NAME>
+    <USERNAME TYPE="CLEARTEXT">postgres</USERNAME>
+    <PASSWORD TYPE="CLEARTEXT">postgres</PASSWORD>
+    <SHOW_SQL>false</SHOW_SQL>
+    <SLING_RING>
+      <INITIAL_POOL_SIZE VALUE="10"/>
+      <MAXIMUM_POOL_SIZE VALUE="20"/>
+      <EXTRA_CONNS_SIZE VALUE="5"/>
+      <FIND_FREE_CONN_AFTER TIME_UNIT="MILLISECONDS" VALUE="1500"/>
+      <DOWNSIZE_AFTER TIME_UNIT="MINUTES" VALUE="2"/>
+      <PING_AFTER TIME_UNIT="MINUTES" VALUE="60"/>
+    </SLING_RING>
+  </DB>
+
+  <SECURITY>
+    <!-- At least 32 characters. Signs login tokens and file links. -->
+    <JWT_SECRET TYPE="CLEARTEXT">replace-this-with-a-long-random-secret-0123456789</JWT_SECRET>
+    <JWT_EXPIRY TIME_UNIT="HOURS" VALUE="12"/>
+    <SIGNED_URL_EXPIRY TIME_UNIT="HOURS" VALUE="6"/>
+  </SECURITY>
+
+  <!-- Created on first start if no ADMIN exists. Change the password after logging in. -->
+  <BOOTSTRAP_ADMIN>
+    <FULL_NAME>System Admin</FULL_NAME>
+    <EMAIL>admin@eventdrop.local</EMAIL>
+    <PASSWORD TYPE="CLEARTEXT">ChangeMe@123</PASSWORD>
+  </BOOTSTRAP_ADMIN>
+
+  <STORAGE>
+    <LOCAL_ROOT>files_storage</LOCAL_ROOT>
+    <!-- Folder created inside the host's Google Drive / OneDrive / Dropbox -->
+    <CLOUD_ROOT_FOLDER>EventDrop</CLOUD_ROOT_FOLDER>
+    <!-- After a file is pushed to a cloud drive, keep the local copy too (faster gallery, survives revoked tokens) -->
+    <KEEP_LOCAL_COPY_AFTER_SYNC>YES</KEEP_LOCAL_COPY_AFTER_SYNC>
+    <SYNC_MAX_ATTEMPTS VALUE="8"/>
+    <!-- OAuth redirect URI to register with each provider:
+         {PUBLIC_URL}/api/rest/v1/storage/oauth/{GOOGLE_DRIVE|ONEDRIVE|DROPBOX}/callback -->
+    <GOOGLE_DRIVE ENABLED="NO">
+      <CLIENT_ID TYPE="CLEARTEXT"></CLIENT_ID>
+      <CLIENT_SECRET TYPE="CLEARTEXT"></CLIENT_SECRET>
+    </GOOGLE_DRIVE>
+    <ONEDRIVE ENABLED="NO" AUTHORITY_TENANT="common">
+      <CLIENT_ID TYPE="CLEARTEXT"></CLIENT_ID>
+      <CLIENT_SECRET TYPE="CLEARTEXT"></CLIENT_SECRET>
+    </ONEDRIVE>
+    <DROPBOX ENABLED="NO">
+      <CLIENT_ID TYPE="CLEARTEXT"></CLIENT_ID>
+      <CLIENT_SECRET TYPE="CLEARTEXT"></CLIENT_SECRET>
+    </DROPBOX>
+  </STORAGE>
+
+  <LIMITS>
+    <!-- Hard ceiling. No event setting or plan can go above this. -->
+    <GLOBAL_MAX_FILE_SIZE UNIT="MB" VALUE="2048"/>
+    <!-- Default per-file limit for new events -->
+    <DEFAULT_MAX_FILE_SIZE UNIT="MB" VALUE="500"/>
+    <CHUNK_SIZE UNIT="MB" VALUE="5"/>
+    <UPLOAD_SESSION_EXPIRY TIME_UNIT="HOURS" VALUE="24"/>
+    <PUBLIC_RATE_LIMIT PER_MINUTE="600"/>
+  </LIMITS>
+
+  <MESSAGING>
+    <OTP LENGTH="6" EXPIRY_MINUTES="10" MAX_ATTEMPTS="5"/>
+    <DEFAULT_COUNTRY_CODE>254</DEFAULT_COUNTRY_CODE>
+    <!-- MODE: LOG (print to console, for development) or SMTP -->
+    <EMAIL MODE="LOG">
+      <SMTP_HOST>smtp.gmail.com</SMTP_HOST>
+      <SMTP_PORT>587</SMTP_PORT>
+      <STARTTLS>YES</STARTTLS>
+      <USERNAME TYPE="CLEARTEXT"></USERNAME>
+      <PASSWORD TYPE="CLEARTEXT"></PASSWORD>
+      <FROM_ADDRESS>no-reply@eventdrop.local</FROM_ADDRESS>
+      <FROM_NAME>EventDrop</FROM_NAME>
+    </EMAIL>
+    <!-- MODE: LOG or HTTP. HTTP works with most SMS gateways; {phone} and {message} are substituted (JSON-escaped). -->
+    <SMS MODE="LOG">
+      <URL>https://sms.example.com/api/send</URL>
+      <METHOD>POST</METHOD>
+      <CONTENT_TYPE>application/json</CONTENT_TYPE>
+      <AUTH_HEADER_NAME>Authorization</AUTH_HEADER_NAME>
+      <AUTH_HEADER_VALUE TYPE="CLEARTEXT"></AUTH_HEADER_VALUE>
+      <BODY_TEMPLATE>{"to":"{phone}","message":"{message}","sender":"EVENTDROP"}</BODY_TEMPLATE>
+    </SMS>
+  </MESSAGING>
+
+  <WEBHOOKS MAX_ATTEMPTS="10" TIMEOUT_SECONDS="10"/>
+
+  <MEDIA_PROCESSING FFMPEG_PATH="ffmpeg" FFPROBE_PATH="ffprobe" THUMBNAIL_SIZE="480"/>
+</API>

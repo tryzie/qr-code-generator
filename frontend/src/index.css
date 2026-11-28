@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-paper text-ink font-sans antialiased; font-size: 15px; line-height: 1.55; }
+  h1, h2, h3 { @apply font-display; letter-spacing: -0.015em; line-height: 1.12; }
+  :focus-visible { outline: 2px solid #0F6E68; outline-offset: 2px; }
+  input, select, textarea { font: inherit; }
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded-md border border-line bg-paper-raised px-3 py-2 text-ink placeholder:text-ink-faint
+      focus:border-teal focus:outline-none focus:ring-2 focus:ring-teal/20 disabled:bg-paper-sunk;
+  }
+  .link { @apply text-teal underline decoration-teal/30 underline-offset-2 hover:decoration-teal; }
+}
+
+/* The guest page's film-strip frame: perforations along top and bottom edges. */
+.filmstrip {
+  background-color: #17162A;
+  background-image:
+    radial-gradient(circle at 50% 50%, #F4F5F7 0 2.2px, transparent 2.6px),
+    radial-gradient(circle at 50% 50%, #F4F5F7 0 2.2px, transparent 2.6px);
+  background-size: 12px 10px, 12px 10px;
+  background-position: 3px 0, 3px 100%;
+  background-repeat: repeat-x;
+  padding: 10px 4px;
+}
+
+/* A frame "develops" as its upload progresses: grey and soft at 0, full colour at 1. */
+.developing { transition: filter 400ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}

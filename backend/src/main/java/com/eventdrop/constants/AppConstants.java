@@ -56,7 +56,8 @@ public final class AppConstants {
         MEDIA_APPROVED("media.approved"),
         MEDIA_REJECTED("media.rejected"),
         MEDIA_DELETED("media.deleted"),
-        MEDIA_SYNCED("media.synced");
+        MEDIA_SYNCED("media.synced"),
+        MEDIA_TAGGED("media.tagged");
 
         public final String code;
         WebhookEvent(String code) { this.code = code; }

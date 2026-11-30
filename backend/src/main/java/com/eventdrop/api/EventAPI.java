@@ -19,6 +19,7 @@ public final class EventAPI {
         r.put("/v1/events/{id}", AUTH, ctx -> ctx.respond(EventService.update(ctx.principal(), ctx.pathLong("id"), ctx.body(), ctx.ip())));
         r.put("/v1/events/{id}/settings", AUTH, ctx -> ctx.respond(EventService.updateSettings(ctx.principal(), ctx.pathLong("id"), ctx.body(), ctx.ip())));
         r.post("/v1/events/{id}/status", AUTH, ctx -> ctx.respond(EventService.setStatus(ctx.principal(), ctx.pathLong("id"), ctx.body(), ctx.ip())));
+        r.post("/v1/events/{id}/rotate-slideshow-token", AUTH, ctx -> ctx.respond(EventService.rotateSlideshowToken(ctx.principal(), ctx.pathLong("id"), ctx.ip())));
         r.post("/v1/events/{id}/rotate-token", AUTH, ctx -> ctx.respond(EventService.rotateToken(ctx.principal(), ctx.pathLong("id"), ctx.ip())));
         r.delete("/v1/events/{id}", AUTH, ctx -> ctx.respond(EventService.purge(ctx.principal(), ctx.pathLong("id"), ctx.ip())));
         r.get("/v1/events/{id}/stats", AUTH, ctx -> {
@@ -43,6 +44,17 @@ public final class EventAPI {
         r.post("/v1/events/{id}/media/moderate", AUTH, ctx -> ctx.respond(MediaService.moderate(ctx.principal(), ctx.pathLong("id"), ctx.body(), ctx.ip())));
         r.post("/v1/events/{id}/media/delete", AUTH, ctx -> ctx.respond(MediaService.delete(ctx.principal(), ctx.pathLong("id"), ctx.body(), ctx.ip())));
         r.post("/v1/events/{id}/media/download-link", AUTH, ctx -> ctx.respond(MediaService.zipLink(ctx.principal(), ctx.pathLong("id"), ctx.body())));
+        r.get("/v1/events/{id}/tags", AUTH, ctx -> {
+            EventService.accessible(ctx.principal(), ctx.pathLong("id"));
+            ctx.respond(MediaService.tags(ctx.pathLong("id"), false));
+        });
+        r.post("/v1/events/{id}/ai/retag", AUTH, ctx -> {
+            EventBundle b = EventService.accessible(ctx.principal(), ctx.pathLong("id"));
+            if (!b.aiTaggingOn()) throw com.eventdrop.http.ApiException.badRequest("Turn on AI tagging for this event first");
+            ctx.ok(java.util.Map.of("queued", AiTaggingService.queueEvent(b.id())));
+        });
+        r.post("/v1/events/{id}/face-search", AUTH, ctx -> ctx.respond(MediaService.hostFaceSearch(ctx.principal(), ctx.pathLong("id"),
+                ctx.readBody(10 * 1024 * 1024), ctx.ip())));
         r.post("/v1/events/{id}/storage/sync", AUTH, ctx -> ctx.respond(StorageService.syncEvent(ctx.principal(), ctx.pathLong("id"))));
 
         // guests

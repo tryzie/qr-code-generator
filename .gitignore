@@ -1,4 +1,5 @@
 backend/target/
+client/target/
 backend/files_storage/
 backend/portal/
 frontend/node_modules/

@@ -34,6 +34,8 @@ public final class Main {
         Auth.init();
         UserService.bootstrapAdmin();
         MediaProcessor.init();
+        com.eventdrop.services.AiTaggingService.init();
+        com.eventdrop.services.FaceService.init();
 
         Router router = new Router();
         AuthAPI.register(router);

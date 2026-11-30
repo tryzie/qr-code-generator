@@ -64,9 +64,12 @@ public final class MediaService {
                 .putValue("moderation_status", m.get("moderation_status"))
                 .putValue("date_created", m.get("date_created"))
                 .putValue("thumb_url", m.get("thumbnail_path") == null ? null : signedFileUrl(uid, "thumb", false))
+                .putValue("display_url", signedFileUrl(uid, "display", false))
                 .putValue("file_url", signedFileUrl(uid, "original", false))
                 .putValue("download_url", allowDownload ? signedFileUrl(uid, "original", true) : null);
         if (showUploader || hostView) v.put("uploader_name", m.get("guest_name"));
+        if (m.containsKey("tags")) v.put("tags", m.get("tags"));
+        if (m.get("ai_description") != null) v.put("ai_description", m.get("ai_description"));
         if (hostView) {
             v.put("id", m.get("id"));
             v.put("original_filename", m.get("original_filename"));
@@ -80,8 +83,40 @@ public final class MediaService {
             v.put("sync_status", m.get("sync_status"));
             v.put("sync_error", m.get("sync_error"));
             v.put("has_local_copy", m.get("local_path") != null);
+            v.put("ai_status", m.get("ai_status"));
+            v.put("ai_flagged", m.get("ai_flagged"));
+            v.put("ai_flag_reason", m.get("ai_flag_reason"));
+            v.put("face_count", m.get("face_count"));
         }
         return v;
+    }
+
+    /** Adds a "tags" list to each row (one query for the whole page). */
+    static FlexicoreArrayList withTags(FlexicoreArrayList rows) {
+        if (rows.isEmpty()) return rows;
+        List<Object> ids = new ArrayList<>();
+        Map<Long, FlexicoreHashMap> byId = new HashMap<>();
+        for (FlexicoreHashMap r : rows) {
+            ids.add(r.get("id"));
+            byId.put(Params.asLong(r.get("id")), r);
+            r.put("tags", new ArrayList<String>());
+        }
+        String in = String.join(",", Collections.nCopies(ids.size(), "?"));
+        for (FlexicoreHashMap t : Db.list("SELECT media_id, tag FROM like_media_tags WHERE media_id IN (" + in + ") ORDER BY id", ids.toArray())) {
+            FlexicoreHashMap r = byId.get(Params.asLong(t.get("media_id")));
+            if (r != null) {
+                @SuppressWarnings("unchecked") List<String> list = (List<String>) r.get("tags");
+                list.add(t.getStringValue("tag"));
+            }
+        }
+        return rows;
+    }
+
+    /** Tag counts for an event, most common first. */
+    public static TransactionWrapper<FlexicoreArrayList> tags(long eventId, boolean approvedOnly) {
+        return Db.select("SELECT t.tag, COUNT(*) AS count FROM like_media_tags t JOIN like_media m ON m.id = t.media_id"
+                + " WHERE t.event_id = ? AND m.status = 'ACTIVE'" + (approvedOnly ? " AND m.moderation_status = 'APPROVED'" : "")
+                + " GROUP BY t.tag ORDER BY count DESC, t.tag LIMIT 60", eventId);
     }
 
     // ------------------------------------------------------------------ host
@@ -95,12 +130,25 @@ public final class MediaService {
         filter(where, args, "m.media_type", ctx.query("media_type"));
         filter(where, args, "m.sync_status", ctx.query("sync_status"));
         filter(where, args, "g.guest_uid", ctx.query("guest_uid"));
+        String tag = ctx.query("tag");
+        if (tag != null && !tag.isBlank()) {
+            where.append(" AND EXISTS (SELECT 1 FROM like_media_tags t WHERE t.media_id = m.id AND t.tag = ?)");
+            args.add(tag.trim().toLowerCase());
+        }
+        String q = ctx.query("q");
+        if (q != null && !q.isBlank()) {
+            String like = "%" + q.trim() + "%";
+            where.append(" AND (m.caption ILIKE ? OR m.ai_description ILIKE ? OR m.original_filename ILIKE ? OR g.display_name ILIKE ?"
+                    + " OR EXISTS (SELECT 1 FROM like_media_tags t WHERE t.media_id = m.id AND t.tag ILIKE ?))");
+            for (int i = 0; i < 5; i++) args.add(like);
+        }
+        if ("true".equals(ctx.query("flagged"))) where.append(" AND m.ai_flagged = TRUE");
         String since = ctx.query("since");
         if (since != null) { where.append(" AND m.date_created > ?"); args.add(Utils.parseDateTime(since)); }
         long total = Db.scalar("SELECT COUNT(*) FROM like_media m LEFT JOIN like_guests g ON g.id = m.guest_id" + where, args.toArray());
         String order = "oldest".equals(ctx.query("sort")) ? "m.id ASC" : "m.id DESC";
         args.add(size); args.add((long) (page - 1) * size);
-        FlexicoreArrayList rows = Db.list(MEDIA_SELECT + where + " ORDER BY " + order + " LIMIT ? OFFSET ?", args.toArray());
+        FlexicoreArrayList rows = withTags(Db.list(MEDIA_SELECT + where + " ORDER BY " + order + " LIMIT ? OFFSET ?", args.toArray()));
         FlexicoreArrayList items = new FlexicoreArrayList();
         for (FlexicoreHashMap r : rows) items.add(view(r, true, true, true));
         return Results.ok(Results.page(items, total, page, size));
@@ -170,6 +218,8 @@ public final class MediaService {
         Db.exec("UPDATE like_media SET status = 'DELETED' WHERE id = ?", m.get("id"));
         if (m.getStringValue("local_path") != null) LocalStorage.deleteQuietly(LocalStorage.resolve(m.getStringValue("local_path")));
         if (m.getStringValue("thumbnail_path") != null) LocalStorage.deleteQuietly(LocalStorage.resolve(m.getStringValue("thumbnail_path")));
+        if (m.getStringValue("display_path") != null) LocalStorage.deleteQuietly(LocalStorage.resolve(m.getStringValue("display_path")));
+        Db.exec("DELETE FROM like_media_faces WHERE media_id = ?", m.get("id"));
         if (fromCloud && m.getStringValue("remote_ref") != null) StorageService.deleteRemoteQuietly(m);
     }
 
@@ -184,6 +234,10 @@ public final class MediaService {
 
     // ------------------------------------------------------------------ guests
     public static TransactionWrapper<FlexicoreHashMap> gallery(String token, String guestToken, int page, int size) {
+        return gallery(token, guestToken, page, size, null);
+    }
+
+    public static TransactionWrapper<FlexicoreHashMap> gallery(String token, String guestToken, int page, int size, String tag) {
         EventBundle b = EventBundle.byToken(token);
         FlexicoreHashMap guest = null;
         if (guestToken != null) {
@@ -195,9 +249,14 @@ public final class MediaService {
         }
         size = Results.pageSize(size);
         page = Math.max(1, page);
-        long total = Db.scalar("SELECT COUNT(*) FROM like_media WHERE event_id = ? AND status = 'ACTIVE' AND moderation_status = 'APPROVED'", b.id());
-        FlexicoreArrayList rows = Db.list(MEDIA_SELECT + " WHERE m.event_id = ? AND m.status = 'ACTIVE' AND m.moderation_status = 'APPROVED' ORDER BY m.id DESC LIMIT ? OFFSET ?",
-                b.id(), size, (long) (page - 1) * size);
+        String tagSql = tag == null || tag.isBlank() ? "" : " AND EXISTS (SELECT 1 FROM like_media_tags t WHERE t.media_id = m.id AND t.tag = ?)";
+        List<Object> args = new ArrayList<>(List.of(b.id()));
+        if (!tagSql.isEmpty()) args.add(tag.trim().toLowerCase());
+        long total = Db.scalar("SELECT COUNT(*) FROM like_media m WHERE m.event_id = ? AND m.status = 'ACTIVE' AND m.moderation_status = 'APPROVED'" + tagSql, args.toArray());
+        args.add(size);
+        args.add((long) (page - 1) * size);
+        FlexicoreArrayList rows = withTags(Db.list(MEDIA_SELECT + " WHERE m.event_id = ? AND m.status = 'ACTIVE' AND m.moderation_status = 'APPROVED'" + tagSql
+                + " ORDER BY m.id DESC LIMIT ? OFFSET ?", args.toArray()));
         boolean names = Params.asBool(b.settings().get("show_uploader_names"));
         boolean dl = Params.asBool(b.settings().get("allow_guest_download"));
         FlexicoreArrayList items = new FlexicoreArrayList();
@@ -250,6 +309,15 @@ public final class MediaService {
             serveLocal(ctx, LocalStorage.resolve(tp), "image/jpeg", null);
             return;
         }
+        if ("display".equals(variant)) {
+            Path display = ensureDisplay(m);
+            if (display != null) {
+                serveLocal(ctx, display, "image/jpeg", ctx.header("Range"));
+                return;
+            }
+            if (!"IMAGE".equals(m.getStringValue("media_type"))) throw ApiException.notFound("No display copy");
+            variant = "original"; // e.g. GIFs: the original doubles as the display copy
+        }
         if (!"original".equals(variant)) throw ApiException.notFound("Unknown variant");
         String filename = downloadName(m);
         if ("1".equals(ctx.query("dl"))) ctx.setDisposition(filename, true);
@@ -270,6 +338,131 @@ public final class MediaService {
             if (rs.contentRange() != null) ctx.ex.getResponseHeaders().put(Headers.CONTENT_RANGE, rs.contentRange());
             in.transferTo(ctx.outputStream());
         }
+    }
+
+    /** The display copy, generated on first request for uploads that predate it. Null if it can't be produced. */
+    private static Path ensureDisplay(FlexicoreHashMap m) {
+        String dp = m.getStringValue("display_path");
+        if (dp != null && Files.exists(LocalStorage.resolve(dp))) return LocalStorage.resolve(dp);
+        String lp = m.getStringValue("local_path");
+        if (lp == null || !Files.exists(LocalStorage.resolve(lp))) return null;
+        try {
+            Path src = LocalStorage.resolve(lp);
+            MediaProcessor.Detected d = MediaProcessor.sniff(src);
+            if (d == null) return null;
+            Path dest = LocalStorage.displayFile(Params.asLong(m.get("event_id")), m.getStringValue("media_uid"));
+            if (!MediaProcessor.display(src, d, dest)) return null;
+            Db.exec("UPDATE like_media SET display_path = ? WHERE id = ?", LocalStorage.relativize(dest), m.get("id"));
+            return dest;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ slideshow
+    /**
+     * Feed for the venue slideshow. Without {@code afterId}: the latest 300 approved items (oldest first).
+     * With it: only items newer than that id, so a screen can poll cheaply.
+     */
+    public static TransactionWrapper<FlexicoreHashMap> slideshow(String slideshowToken, Long afterId) {
+        EventBundle b = EventBundle.bySlideshowToken(slideshowToken);
+        FlexicoreHashMap s = b.settings();
+        boolean videos = Params.asBool(s.get("slideshow_include_videos"));
+        boolean names = Params.asBool(s.get("show_uploader_names"));
+        boolean captions = Params.asBool(s.get("slideshow_show_captions"));
+        String filter = " WHERE m.event_id = ? AND m.status = 'ACTIVE' AND m.moderation_status = 'APPROVED'" + (videos ? "" : " AND m.media_type = 'IMAGE'");
+        FlexicoreArrayList rows;
+        if (afterId == null) {
+            rows = Db.list(MEDIA_SELECT + filter + " ORDER BY m.id DESC LIMIT 300", b.id());
+            Collections.reverse(rows);
+        } else {
+            rows = Db.list(MEDIA_SELECT + filter + " AND m.id > ? ORDER BY m.id ASC LIMIT 100", b.id(), afterId);
+        }
+        FlexicoreArrayList items = new FlexicoreArrayList();
+        long cursor = afterId == null ? 0 : afterId;
+        for (FlexicoreHashMap r : rows) {
+            long id = Params.asLong(r.get("id"));
+            cursor = Math.max(cursor, id);
+            String uid = r.getStringValue("media_uid");
+            boolean video = "VIDEO".equals(r.getStringValue("media_type"));
+            items.add(new FlexicoreHashMap()
+                    .putValue("id", id)
+                    .putValue("media_uid", uid)
+                    .putValue("media_type", r.get("media_type"))
+                    .putValue("display_url", signedFileUrl(uid, "display", false))
+                    .putValue("file_url", video ? signedFileUrl(uid, "original", false) : null)
+                    .putValue("duration_seconds", r.get("duration_seconds"))
+                    .putValue("caption", captions ? r.get("caption") : null)
+                    .putValue("uploader_name", names ? r.get("guest_name") : null)
+                    .putValue("date_created", r.get("date_created")));
+        }
+        FlexicoreHashMap e = b.event();
+        if (afterId == null) cursor = Math.max(cursor, Db.scalar("SELECT COALESCE(MAX(m.id), 0) FROM like_media m" + filter, b.id()));
+        return Results.ok(new FlexicoreHashMap()
+                .putValue("event", new FlexicoreHashMap()
+                        .putValue("title", e.get("title"))
+                        .putValue("venue", e.get("venue"))
+                        .putValue("event_code", e.get("event_code"))
+                        .putValue("theme_color", e.get("theme_color"))
+                        .putValue("upload_url", b.uploadUrl())
+                        .putValue("qr_url", com.eventdrop.config.AppConfig.restUrl() + "/v1/public/events/" + e.getStringValue("upload_token") + "/qr?format=svg")
+                        .putValue("accepting_uploads", b.uploadBlockedReason() == null))
+                .putValue("settings", new FlexicoreHashMap()
+                        .putValue("interval_seconds", s.get("slideshow_interval_seconds"))
+                        .putValue("show_qr", s.get("slideshow_show_qr"))
+                        .putValue("include_videos", videos)
+                        .putValue("show_names", names)
+                        .putValue("show_captions", captions))
+                .putValue("items", items)
+                .putValue("cursor", cursor)
+                .putValue("total", Db.scalar("SELECT COUNT(*) FROM like_media m" + filter, b.id())));
+    }
+
+    // ------------------------------------------------------------------ face search
+    /** Guest "find photos of me": searches only what the guest may already see in the gallery. */
+    public static TransactionWrapper<FlexicoreHashMap> guestFaceSearch(String token, String guestToken, byte[] selfie, boolean consent, String ip) {
+        EventBundle b = EventBundle.byToken(token);
+        if (!b.faceSearchOn()) return Results.fail(403, "Face search isn't turned on for this event");
+        FlexicoreHashMap guest = null;
+        if (guestToken != null) {
+            try { guest = GuestService.requireGuest(b, guestToken); } catch (ApiException ignored) { }
+        }
+        if (!b.galleryOpenFor(guest != null)) return Results.fail(403, "Face search works once the gallery is open to you");
+        if (!consent) return Results.fail(400, "Please agree to the use of your photo for this search");
+        com.eventdrop.http.RateLimiter.check("face:" + ip, 10);
+        List<FaceService.Match> matches = FaceService.search(b.id(), selfie, true);
+        AuditService.log("GUEST", guest == null ? null : Params.asLong(guest.get("id")), "FACE_SEARCH", "event", b.id(),
+                Map.of("matches", matches.size()), ip);
+        boolean names = Params.asBool(b.settings().get("show_uploader_names"));
+        boolean dl = Params.asBool(b.settings().get("allow_guest_download"));
+        return Results.ok(faceResults(matches, false, names, dl, guest));
+    }
+
+    /** Host search across every upload, including ones waiting for review. */
+    public static TransactionWrapper<FlexicoreHashMap> hostFaceSearch(Principal p, long eventId, byte[] image, String ip) {
+        EventBundle b = EventService.accessible(p, eventId);
+        if (!b.faceSearchOn()) return Results.fail(403, "Turn on face search in the event settings first");
+        List<FaceService.Match> matches = FaceService.search(b.id(), image, false);
+        AuditService.log(p, "FACE_SEARCH", "event", eventId, Map.of("matches", matches.size()), ip);
+        return Results.ok(faceResults(matches, true, true, true, null));
+    }
+
+    private static FlexicoreHashMap faceResults(List<FaceService.Match> matches, boolean host, boolean names, boolean dl, FlexicoreHashMap guest) {
+        FlexicoreArrayList items = new FlexicoreArrayList();
+        if (!matches.isEmpty()) {
+            Map<Long, Double> sim = new HashMap<>();
+            for (FaceService.Match mm : matches) sim.put(mm.mediaId(), mm.similarity());
+            String in = String.join(",", Collections.nCopies(sim.size(), "?"));
+            FlexicoreArrayList rows = withTags(Db.list(MEDIA_SELECT + " WHERE m.id IN (" + in + ")", sim.keySet().toArray()));
+            rows.sort(Comparator.comparingDouble((FlexicoreHashMap r) -> sim.get(Params.asLong(r.get("id")))).reversed());
+            for (FlexicoreHashMap r : rows) {
+                FlexicoreHashMap v = view(r, host, names, dl);
+                v.put("similarity", Math.round(sim.get(Params.asLong(r.get("id"))) * 1000) / 1000.0);
+                if (guest != null) v.put("is_mine", Objects.equals(r.get("guest_id"), guest.get("id")));
+                items.add(v);
+            }
+        }
+        return new FlexicoreHashMap().putValue("total", items.size()).putValue("items", items);
     }
 
     /** Local file with single-range support (needed for video seeking, especially on iOS Safari). */

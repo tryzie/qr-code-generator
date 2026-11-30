@@ -70,6 +70,18 @@ public final class AppConfig {
     // MEDIA
     public static String ffmpegPath, ffprobePath;
     public static int thumbnailSize;
+    public static int displaySize;
+
+    // AI TAGGING
+    public static boolean aiTaggingEnabled;
+    public static String aiProvider, aiModel, aiApiKey;
+    public static int aiMaxPerMinute;
+
+    // FACE SEARCH
+    public static boolean faceSearchEnabled;
+    public static Path faceModelsDir;
+    public static double faceMatchThreshold;
+    public static int faceMinPx;
 
     private AppConfig() {}
 
@@ -169,6 +181,18 @@ public final class AppConfig {
         ffmpegPath = str("//MEDIA_PROCESSING/@FFMPEG_PATH", "ffmpeg");
         ffprobePath = str("//MEDIA_PROCESSING/@FFPROBE_PATH", "ffprobe");
         thumbnailSize = num("//MEDIA_PROCESSING/@THUMBNAIL_SIZE", 480);
+        displaySize = num("//MEDIA_PROCESSING/@DISPLAY_SIZE", 1920);
+
+        aiTaggingEnabled = yes("//AI_TAGGING/@ENABLED", false);
+        aiProvider = str("//AI_TAGGING/@PROVIDER", "CLAUDE").toUpperCase();
+        aiModel = str("//AI_TAGGING/@MODEL", "claude-opus-5-5");
+        aiApiKey = str("//AI_TAGGING/API_KEY", "");
+        aiMaxPerMinute = num("//AI_TAGGING/@MAX_PER_MINUTE", 30);
+
+        faceSearchEnabled = yes("//FACE_SEARCH/@ENABLED", false);
+        faceModelsDir = baseDir.resolve(str("//FACE_SEARCH/@MODELS_DIR", "files_storage/models")).normalize();
+        faceMatchThreshold = Double.parseDouble(str("//FACE_SEARCH/@MATCH_THRESHOLD", "0.38"));
+        faceMinPx = num("//FACE_SEARCH/@MIN_FACE_PX", 24);
     }
 
     public static String getDbUrl() {

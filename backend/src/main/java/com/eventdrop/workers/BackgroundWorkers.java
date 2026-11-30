@@ -21,13 +21,15 @@ public final class BackgroundWorkers {
     private BackgroundWorkers() {}
 
     public static void start() {
-        pool = Executors.newScheduledThreadPool(3, r -> {
+        pool = Executors.newScheduledThreadPool(5, r -> {
             Thread t = new Thread(r, "eventdrop-worker");
             t.setDaemon(true);
             return t;
         });
         pool.scheduleWithFixedDelay(safe("cloud-sync", StorageService::syncDue), 10, 5, TimeUnit.SECONDS);
         pool.scheduleWithFixedDelay(safe("webhooks", WebhookService::deliverDue), 5, 5, TimeUnit.SECONDS);
+        pool.scheduleWithFixedDelay(safe("ai-tagging", com.eventdrop.services.AiTaggingService::tagDue), 8, 3, TimeUnit.SECONDS);
+        pool.scheduleWithFixedDelay(safe("face-index", com.eventdrop.services.FaceService::indexDue), 9, 3, TimeUnit.SECONDS);
         pool.scheduleWithFixedDelay(safe("housekeeping", BackgroundWorkers::housekeeping), 1, 10, TimeUnit.MINUTES);
     }
 

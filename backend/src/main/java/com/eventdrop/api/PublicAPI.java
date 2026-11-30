@@ -27,7 +27,21 @@ public final class PublicAPI {
         r.delete("/v1/public/uploads/{uid}", PUBLIC, ctx -> ctx.respond(UploadService.abort(ctx.path("uid"), ctx.header(gt))));
 
         r.get("/v1/public/events/{token}/gallery", PUBLIC, ctx -> ctx.respond(MediaService.gallery(ctx.path("token"), ctx.header(gt),
-                ctx.queryInt("page", 1), ctx.queryInt("size", 40))));
+                ctx.queryInt("page", 1), ctx.queryInt("size", 40), ctx.query("tag"))));
+        r.get("/v1/public/events/{token}/tags", PUBLIC, ctx -> {
+            EventBundle b = EventBundle.byToken(ctx.path("token"));
+            boolean joined = false;
+            if (ctx.header(gt) != null) {
+                try { GuestService.requireGuest(b, ctx.header(gt)); joined = true; } catch (com.eventdrop.http.ApiException ignored) { }
+            }
+            if (!b.galleryOpenFor(joined)) throw com.eventdrop.http.ApiException.forbidden("The gallery isn't open");
+            ctx.respond(MediaService.tags(b.id(), true));
+        });
+        r.post("/v1/public/events/{token}/face-search", PUBLIC, ctx -> ctx.respond(MediaService.guestFaceSearch(ctx.path("token"), ctx.header(gt),
+                ctx.readBody(10 * 1024 * 1024), "true".equals(ctx.query("consent")), ctx.ip())));
+
+        // venue slideshow: its own unguessable link, polled every few seconds
+        r.get("/v1/public/slideshow/{token}", PUBLIC, ctx -> ctx.respond(MediaService.slideshow(ctx.path("token"), ctx.queryLong("after_id"))));
         r.get("/v1/public/events/{token}/my-media", PUBLIC, ctx -> ctx.respond(MediaService.myMedia(ctx.path("token"), ctx.header(gt))));
         r.delete("/v1/public/events/{token}/media/{uid}", PUBLIC, ctx -> ctx.respond(MediaService.guestDelete(ctx.path("token"), ctx.header(gt), ctx.path("uid"))));
 

@@ -127,9 +127,23 @@ public final class MediaProcessor {
     }
 
     /** Writes a JPEG thumbnail. Returns false if none could be produced (the UI shows a placeholder). */
-    public static boolean thumbnail(Path src, Detected d, Path dest) {
-        int size = AppConfig.thumbnailSize;
+    public static boolean thumbnail(Path src, Detected d, Path dest) { return renderJpeg(src, d, dest, AppConfig.thumbnailSize); }
+
+    /**
+     * Writes the web/slideshow copy (longest side DISPLAY_SIZE, EXIF-rotated JPEG). Videos get a poster frame.
+     * GIFs keep their original (animation), so this returns false for them and the original is served.
+     */
+    public static boolean display(Path src, Detected d, Path dest) {
+        if ("image/gif".equals(d.mime())) return false;
+        return renderJpeg(src, d, dest, AppConfig.displaySize);
+    }
+
+    private static boolean renderJpeg(Path src, Detected d, Path dest, int requested) {
         try {
+            // never enlarge: a 900px photo keeps its 900px
+            int size = requested;
+            int[] dims = imageDims(src);
+            if (dims != null) size = Math.max(16, Math.min(requested, Math.max(dims[0], dims[1])));
             Files.createDirectories(dest.getParent());
             if (d.type() == MediaType.IMAGE && !d.mime().equals("image/heic") && !d.mime().equals("image/avif")) {
                 try {
@@ -140,7 +154,7 @@ public final class MediaProcessor {
                     g.fillRect(0, 0, img.getWidth(), img.getHeight());
                     g.drawImage(img, 0, 0, null);
                     g.dispose();
-                    Thumbnails.of(rgb).scale(1.0).outputFormat("jpg").outputQuality(0.82).toFile(dest.toFile());
+                    Thumbnails.of(rgb).scale(1.0).outputFormat("jpg").outputQuality(size > 1000 ? 0.86 : 0.82).toFile(dest.toFile());
                     return true;
                 } catch (Exception e) {
                     // fall through to ffmpeg (e.g. WebP without an ImageIO plugin)
@@ -161,8 +175,25 @@ public final class MediaProcessor {
             cmd.addAll(List.of("-i", src.toString(), "-frames:v", "1", "-vf", scale, "-q:v", "4", dest.toString()));
             return run(cmd, 120) != null && Files.exists(dest) && Files.size(dest) > 0;
         } catch (Exception e) {
-            System.err.println("[media] thumbnail failed for " + src.getFileName() + ": " + e.getMessage());
+            System.err.println("[media] " + requested + "px render failed for " + src.getFileName() + ": " + e.getMessage());
             return false;
+        }
+    }
+
+    /** Width/height from the image header without decoding pixels; null if ImageIO can't read the format. */
+    private static int[] imageDims(Path file) {
+        try (ImageInputStream iis = ImageIO.createImageInputStream(file.toFile())) {
+            Iterator<ImageReader> readers = iis == null ? null : ImageIO.getImageReaders(iis);
+            if (readers == null || !readers.hasNext()) return null;
+            ImageReader r = readers.next();
+            try {
+                r.setInput(iis);
+                return new int[]{r.getWidth(0), r.getHeight(0)};
+            } finally {
+                r.dispose();
+            }
+        } catch (Exception e) {
+            return null;
         }
     }
 

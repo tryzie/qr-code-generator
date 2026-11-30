@@ -32,8 +32,12 @@ public final class LocalStorage {
         return root().resolve("thumbs").resolve(String.valueOf(eventId)).resolve(mediaUid + ".jpg");
     }
 
+    public static Path displayFile(long eventId, String mediaUid) {
+        return root().resolve("display").resolve(String.valueOf(eventId)).resolve(mediaUid + ".jpg");
+    }
+
     public static void ensureLayout() throws IOException {
-        for (String d : new String[]{"media", "thumbs", "tmp/uploads", "tmp/work", "logs", "keys"}) {
+        for (String d : new String[]{"media", "thumbs", "display", "models", "tmp/uploads", "tmp/work", "logs", "keys"}) {
             Files.createDirectories(root().resolve(d));
         }
     }

@@ -109,5 +109,22 @@
 
   <WEBHOOKS MAX_ATTEMPTS="10" TIMEOUT_SECONDS="10"/>
 
-  <MEDIA_PROCESSING FFMPEG_PATH="ffmpeg" FFPROBE_PATH="ffprobe" THUMBNAIL_SIZE="480"/>
+  <!-- DISPLAY_SIZE: longest side of the web/slideshow copy made for every upload (originals are kept untouched) -->
+  <MEDIA_PROCESSING FFMPEG_PATH="ffmpeg" FFPROBE_PATH="ffprobe" THUMBNAIL_SIZE="480" DISPLAY_SIZE="1920"/>
+
+  <!--
+    AI tagging with Claude: tags, a one-line description and a family-friendly check for each upload.
+    Hosts switch it on per event. Needs an Anthropic API key (or ANTHROPIC_API_KEY in the environment).
+    PROVIDER="MOCK" returns fixed labels without calling the API (for testing).
+  -->
+  <AI_TAGGING ENABLED="NO" PROVIDER="CLAUDE" MODEL="claude-opus-5-5" MAX_PER_MINUTE="30">
+    <API_KEY TYPE="CLEARTEXT"></API_KEY>
+  </AI_TAGGING>
+
+  <!--
+    Face search: guests upload a selfie to find photos they appear in. Hosts switch it on per event.
+    Needs the two OpenCV model files in MODELS_DIR (run scripts/download-face-models.sh).
+    MATCH_THRESHOLD is the cosine similarity a face must reach (SFace's reference value is 0.363; higher = stricter).
+  -->
+  <FACE_SEARCH ENABLED="NO" MODELS_DIR="files_storage/models" MATCH_THRESHOLD="0.38" MIN_FACE_PX="24"/>
 </API>

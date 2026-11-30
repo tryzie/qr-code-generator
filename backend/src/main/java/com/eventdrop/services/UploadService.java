@@ -128,7 +128,7 @@ public final class UploadService {
         long guestId = Params.asLong(u.get("guest_id"));
         Path dir = LocalStorage.uploadDir(uploadUid);
         Path work = LocalStorage.workDir().resolve(uploadUid + ".bin");
-        Path finalFile = null, thumb = null;
+        Path finalFile = null, thumb = null, display = null;
         try {
             EventBundle b = EventBundle.byId(eventId);
             String blocked = b.uploadBlockedReason();
@@ -171,6 +171,8 @@ public final class UploadService {
             Files.move(work, finalFile, StandardCopyOption.REPLACE_EXISTING);
             thumb = LocalStorage.thumbFile(eventId, mediaUid);
             boolean hasThumb = MediaProcessor.thumbnail(finalFile, d, thumb);
+            display = LocalStorage.displayFile(eventId, mediaUid);
+            boolean hasDisplay = MediaProcessor.display(finalFile, d, display);
 
             // 5. limits re-checked under a row lock, then insert
             Long connId = Params.asLong(b.settings().get("storage_connection_id"));
@@ -186,18 +188,21 @@ public final class UploadService {
             final Path fFinal = finalFile;
             final boolean fThumb = hasThumb;
             final Path fThumbPath = thumb;
+            final String fDisplay = hasDisplay ? LocalStorage.relativize(display) : null;
+            final String aiStatus = b.aiTaggingOn() ? "PENDING" : "NONE";
+            final String faceStatus = b.faceSearchOn() ? "PENDING" : "NONE";
             Db.tx(() -> {
                 Db.one("SELECT id FROM like_events WHERE id = ? FOR UPDATE", eventId);
                 checkQuotas(b, guestId, size, false);
                 Db.exec("""
                         INSERT INTO like_media (media_uid, event_id, guest_id, media_type, mime_type, file_extension, original_filename,
                             size_bytes, checksum_sha256, width, height, duration_seconds, caption, local_path, thumbnail_path,
-                            storage_provider, storage_connection_id, sync_status, moderation_status)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            storage_provider, storage_connection_id, sync_status, moderation_status, display_path, ai_status, face_status)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         mediaUid, eventId, guestId, d.type(), d.mime(), d.ext(), u.get("original_filename"), size, checksum,
                         meta.get("width"), meta.get("height"), dur == null ? null : new java.math.BigDecimal(String.format("%.2f", ((Number) dur).doubleValue())),
                         u.get("caption"), LocalStorage.relativize(fFinal), fThumb ? LocalStorage.relativize(fThumbPath) : null,
-                        fProvider, fConn, fConn == null ? "LOCAL" : "PENDING", moderation);
+                        fProvider, fConn, fConn == null ? "LOCAL" : "PENDING", moderation, fDisplay, aiStatus, faceStatus);
                 return null;
             });
             LocalStorage.deleteQuietly(dir);
@@ -213,6 +218,7 @@ public final class UploadService {
             Files.deleteIfExists(work);
             if (finalFile != null) Files.deleteIfExists(finalFile);
             if (thumb != null) Files.deleteIfExists(thumb);
+            if (display != null) Files.deleteIfExists(display);
             LocalStorage.deleteQuietly(dir);
             throw e;
         }

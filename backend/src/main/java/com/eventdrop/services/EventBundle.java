@@ -106,4 +106,18 @@ public record EventBundle(FlexicoreHashMap event, FlexicoreHashMap settings, Fle
     }
 
     public String uploadUrl() { return AppConfig.portalUrl() + "/u/" + event.getStringValue("upload_token"); }
+
+    public String slideshowUrl() { return AppConfig.portalUrl() + "/show/" + event.getStringValue("slideshow_token"); }
+
+    public static EventBundle bySlideshowToken(String token) {
+        FlexicoreHashMap e = token == null ? null : Db.one("SELECT * FROM like_events WHERE slideshow_token = ?", token);
+        if (e == null || "ARCHIVED".equals(e.getStringValue("status"))) throw ApiException.notFound("This slideshow link is no longer valid.");
+        return of(e);
+    }
+
+    /** AI tagging switched on for this event and available on the server. */
+    public boolean aiTaggingOn() { return Params.asBool(settings.get("ai_tagging_enabled")) && AiTaggingService.available(); }
+
+    /** Face search switched on for this event and available on the server. */
+    public boolean faceSearchOn() { return Params.asBool(settings.get("face_search_enabled")) && FaceService.available(); }
 }

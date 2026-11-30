@@ -114,7 +114,16 @@ public final class EventService {
         v.put("links", new FlexicoreHashMap()
                 .putValue("upload_url", b.uploadUrl())
                 .putValue("embed_url", b.uploadUrl() + "?embed=1")
-                .putValue("embed_html", "<iframe src=\"" + b.uploadUrl() + "?embed=1\" style=\"width:100%;height:720px;border:0\" allow=\"camera\"></iframe>"));
+                .putValue("embed_html", "<iframe src=\"" + b.uploadUrl() + "?embed=1\" style=\"width:100%;height:720px;border:0\" allow=\"camera\"></iframe>")
+                .putValue("slideshow_url", b.slideshowUrl()));
+        v.put("features", new FlexicoreHashMap()
+                .putValue("ai_tagging_available", AiTaggingService.available())
+                .putValue("ai_tagging_note", AiTaggingService.available() ? null
+                        : AppConfig.aiTaggingEnabled ? AiTaggingService.lastConfigError() : "AI tagging is switched off on this server (conf.xml AI_TAGGING).")
+                .putValue("face_search_available", FaceService.available())
+                .putValue("face_search_note", FaceService.available() ? null
+                        : AppConfig.faceSearchEnabled ? FaceService.initError() : "Face search is switched off on this server (conf.xml FACE_SEARCH)."));
+        v.remove("slideshow_token");
         v.put("stats", stats(b.id()));
         return v;
     }
@@ -161,10 +170,10 @@ public final class EventService {
 
         long id = Db.tx(() -> {
             FlexicoreHashMap row = Db.one("""
-                    INSERT INTO like_events (user_id, tenant_id, external_ref, event_code, upload_token, title, description, venue,
+                    INSERT INTO like_events (user_id, tenant_id, external_ref, event_code, upload_token, slideshow_token, title, description, venue,
                                              starts_at, ends_at, welcome_message, theme_color, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                    ownerId, tenantId, externalRef, uniqueEventCode(), Utils.randomToken(18), title,
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                    ownerId, tenantId, externalRef, uniqueEventCode(), Utils.randomToken(18), Utils.randomToken(24), title,
                     Params.str(body, "description", 5000), Params.str(body, "venue", 200), starts, ends,
                     Params.str(body, "welcome_message", 2000), color(Params.str(body, "theme_color")),
                     status == null ? EventStatus.ACTIVE : status);
@@ -251,6 +260,14 @@ public final class EventService {
         return Results.ok(view(EventBundle.byId(id)));
     }
 
+    /** Generates a new slideshow link. Screens showing the old one stop updating. */
+    public static TransactionWrapper<FlexicoreHashMap> rotateSlideshowToken(Principal p, long id, String ip) {
+        accessible(p, id);
+        Db.exec("UPDATE like_events SET slideshow_token = ? WHERE id = ?", Utils.randomToken(24), id);
+        AuditService.log(p, "EVENT_SLIDESHOW_TOKEN_ROTATED", "event", id, null, ip);
+        return Results.ok(view(EventBundle.byId(id)));
+    }
+
     /** Permanently deletes the event, its guests and its local files. Copies already in cloud drives are kept. */
     public static TransactionWrapper<FlexicoreHashMap> purge(Principal p, long id, String ip) {
         EventBundle b = accessible(p, id);
@@ -263,6 +280,7 @@ public final class EventService {
         });
         LocalStorage.deleteQuietly(LocalStorage.root().resolve("media").resolve(String.valueOf(id)));
         LocalStorage.deleteQuietly(LocalStorage.root().resolve("thumbs").resolve(String.valueOf(id)));
+        LocalStorage.deleteQuietly(LocalStorage.root().resolve("display").resolve(String.valueOf(id)));
         AuditService.log(p, "EVENT_PURGED", "event", id, Map.of("title", b.title()), ip);
         return Results.ok(new FlexicoreHashMap().putValue("deleted", true));
     }
@@ -314,7 +332,8 @@ public final class EventService {
         enumSetting(s, "gallery_visibility", GalleryVisibility.class, sets, args);
         if (s.containsKey("gallery_available_from")) { sets.add("gallery_available_from = ?"); args.add(Params.dateTime(s, "gallery_available_from")); }
 
-        for (String k : new String[]{"show_uploader_names", "allow_guest_download", "allow_guest_delete_own", "allow_captions", "reject_duplicates"}) {
+        for (String k : new String[]{"show_uploader_names", "allow_guest_download", "allow_guest_delete_own", "allow_captions", "reject_duplicates",
+                "slideshow_show_qr", "slideshow_include_videos", "slideshow_show_captions", "ai_hold_flagged"}) {
             if (s.containsKey(k)) { sets.add(k + " = ?"); args.add(Boolean.TRUE.equals(Params.bool(s, k))); }
         }
 
@@ -384,9 +403,32 @@ public final class EventService {
             sets.add("storage_connection_id = ?"); args.add(connId);
         }
 
+        if (s.containsKey("slideshow_interval_seconds")) {
+            Integer v = Params.integer(s, "slideshow_interval_seconds");
+            if (v == null || v < 3 || v > 120) throw ApiException.badRequest("slideshow_interval_seconds must be between 3 and 120");
+            sets.add("slideshow_interval_seconds = ?"); args.add(v);
+        }
+
+        boolean wasAi = Params.asBool(current.get("ai_tagging_enabled"));
+        boolean wasFace = Params.asBool(current.get("face_search_enabled"));
+        Boolean ai = s.containsKey("ai_tagging_enabled") ? Boolean.TRUE.equals(Params.bool(s, "ai_tagging_enabled")) : null;
+        Boolean face = s.containsKey("face_search_enabled") ? Boolean.TRUE.equals(Params.bool(s, "face_search_enabled")) : null;
+        if (Boolean.TRUE.equals(ai) && !wasAi && !AiTaggingService.available()) {
+            throw new ApiException(400, "AI_TAGGING_UNAVAILABLE", "AI tagging isn't available on this server yet. Ask your administrator to configure it.");
+        }
+        if (Boolean.TRUE.equals(face) && !wasFace && !FaceService.available()) {
+            throw new ApiException(400, "FACE_SEARCH_UNAVAILABLE", "Face search isn't available on this server yet. Ask your administrator to configure it.");
+        }
+        if (ai != null) { sets.add("ai_tagging_enabled = ?"); args.add(ai); }
+        if (face != null) { sets.add("face_search_enabled = ?"); args.add(face); }
+
         if (sets.isEmpty()) return;
         args.add(b.id());
         Db.exec("UPDATE like_event_settings SET " + String.join(", ", sets) + " WHERE event_id = ?", args.toArray());
+
+        if (Boolean.TRUE.equals(ai) && !wasAi) AiTaggingService.queueEvent(b.id());
+        if (Boolean.TRUE.equals(face) && !wasFace) FaceService.queueEvent(b.id());
+        if (Boolean.FALSE.equals(face) && wasFace) FaceService.clearEvent(b.id()); // biometric data goes with the setting
     }
 
     private static <E extends Enum<E>> void enumSetting(FlexicoreHashMap s, String k, Class<E> type, List<String> sets, List<Object> args) {

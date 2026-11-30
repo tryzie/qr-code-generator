@@ -12,6 +12,7 @@ import HostsPage from './pages/admin/HostsPage';
 import PlansPage from './pages/admin/PlansPage';
 import IntegrationsPage from './pages/admin/IntegrationsPage';
 import GuestEventPage from './pages/guest/GuestEventPage';
+import SlideshowPage from './pages/show/SlideshowPage';
 
 export default function App() {
   return (
@@ -20,6 +21,8 @@ export default function App() {
         <Routes>
           {/* Guest page opened by the QR code - no login */}
           <Route path="/u/:token" element={<GuestEventPage />} />
+          {/* Venue screen - its own link, no login */}
+          <Route path="/show/:token" element={<SlideshowPage />} />
           <Route path="/*" element={
             <AuthProvider>
               <Routes>

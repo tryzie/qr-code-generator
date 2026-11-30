@@ -36,3 +36,7 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
+
+/* Slideshow: slow push-in while a photo is on screen. */
+@keyframes kenburns { from { transform: scale(1); } to { transform: scale(1.06); } }
+.kenburns { animation: kenburns 14s ease-out forwards; }

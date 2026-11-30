@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, ErrorNote, Modal, copyText, useToast } from '../../components/ui';
 import { apiBlobUrl, saveBlobUrl } from '../../services/api';
-import { rotateLink, setEventStatus } from '../../services/eventService';
+import { rotateLink, rotateSlideshowLink, setEventStatus } from '../../services/eventService';
 import { EventDetail } from '../../types/models';
 import { bytes } from '../../utils/format';
 
@@ -59,6 +59,20 @@ export default function ShareTab({ ev, onChange }: { ev: EventDetail; onChange: 
             <Button onClick={() => { copyText(ev.links.upload_url); toast('Link copied'); }}>Copy</Button>
             <a className="inline-flex items-center rounded-md border border-line bg-paper-raised px-4 py-2 font-medium hover:border-ink-faint" href={ev.links.upload_url} target="_blank" rel="noreferrer">Open</a>
           </div>
+        </section>
+
+        <section>
+          <h2 className="text-xl font-bold">Slideshow for the venue</h2>
+          <p className="text-ink-soft">Open this on a TV or projector. Approved photos play in a loop and new ones appear within seconds. Press F for full screen.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input readOnly className="input min-w-0 flex-1 font-medium" value={ev.links.slideshow_url} onFocus={(e) => e.target.select()} aria-label="Slideshow link" />
+            <Button onClick={() => { copyText(ev.links.slideshow_url); toast('Slideshow link copied'); }}>Copy</Button>
+            <a className="inline-flex items-center rounded-md border border-line bg-paper-raised px-4 py-2 font-medium hover:border-ink-faint" href={ev.links.slideshow_url} target="_blank" rel="noreferrer">Open</a>
+          </div>
+          <button type="button" className="mt-1.5 text-[13px] text-ink-soft underline underline-offset-2" onClick={async () => {
+            try { onChange(await rotateSlideshowLink(ev.id)); toast('New slideshow link created'); } catch (e) { toast((e as Error).message, 'error'); }
+          }}>Replace this link</button>
+          <span className="text-[13px] text-ink-soft"> if it was shared somewhere it shouldn't be. Screens using the old link stop updating.</span>
         </section>
 
         <section>

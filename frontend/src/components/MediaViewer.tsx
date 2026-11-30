@@ -46,12 +46,16 @@ export function Lightbox({ items, index, onClose, onIndex, actions }:
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2">
         {m.media_type === MediaType.VIDEO
           ? <video key={m.media_uid} src={m.file_url} poster={m.thumb_url ?? undefined} controls playsInline className="max-h-full max-w-full" />
-          : <img key={m.media_uid} src={m.file_url} alt={m.caption ?? ''} className="max-h-full max-w-full object-contain" />}
+          : <img key={m.media_uid} src={m.display_url ?? m.file_url} alt={m.caption ?? ''} className="max-h-full max-w-full object-contain" />}
         {index > 0 && <button type="button" aria-label="Previous" onClick={() => onIndex(index - 1)} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/10 px-3 py-2 text-xl hover:bg-white/20">‹</button>}
         {index < items.length - 1 && <button type="button" aria-label="Next" onClick={() => onIndex(index + 1)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/10 px-3 py-2 text-xl hover:bg-white/20">›</button>}
       </div>
       <div className="px-4 py-3 text-[14px] text-white/80">
         {m.caption && <p className="text-white">{m.caption}</p>}
+        {m.ai_description && !m.caption && <p className="text-white/90">{m.ai_description}</p>}
+        {m.tags && m.tags.length > 0 && (
+          <p className="my-1 flex flex-wrap gap-1.5">{m.tags.map((t) => <span key={t} className="rounded-full bg-white/10 px-2 py-0.5 text-[12.5px]">{t}</span>)}</p>
+        )}
         <p className="text-white/60">
           {m.uploader_name ? `${m.uploader_name}, ` : ''}{dateTime(m.date_created)}{m.size_bytes ? `, ${bytes(m.size_bytes)}` : ''}
         </p>

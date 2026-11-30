@@ -1,5 +1,5 @@
-import { api, qs } from './api';
-import { EventDetail, EventSettings, EventStats, EventSummary, Guest, Media, Page } from '../types/models';
+import { API_BASE, ApiError, api, getToken, qs } from './api';
+import { EventDetail, EventSettings, EventStats, EventSummary, Guest, Media, Page, TagCount } from '../types/models';
 
 export const listEvents = (p: { status?: string; q?: string; page?: number; user_id?: number }) =>
   api<Page<EventSummary>>('/events' + qs({ ...p, size: 50 }));
@@ -13,7 +13,21 @@ export const rotateLink = (id: number) => api<EventDetail>(`/events/${id}/rotate
 export const deleteEvent = (id: number) => api<{ deleted: boolean }>(`/events/${id}`, { method: 'DELETE' });
 export const getStats = (id: number) => api<EventStats>(`/events/${id}/stats`);
 
-export const listMedia = (id: number, p: { moderation_status?: string; media_type?: string; sync_status?: string; page?: number; size?: number }) =>
+export const rotateSlideshowLink = (id: number) => api<EventDetail>(`/events/${id}/rotate-slideshow-token`, { method: 'POST', body: {} });
+export const listTags = (id: number) => api<TagCount[]>(`/events/${id}/tags`);
+export const retag = (id: number) => api<{ queued: number }>(`/events/${id}/ai/retag`, { method: 'POST', body: {} });
+
+/** Host "find this person": posts an image, returns matching uploads (all moderation states). */
+export async function hostFaceSearch(id: number, image: Blob): Promise<{ total: number; items: Media[] }> {
+  const res = await fetch(`${API_BASE}/events/${id}/face-search`, {
+    method: 'POST', body: image, headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/octet-stream' },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.success === false) throw new ApiError(json.error ?? `Search failed (${res.status})`, res.status, json.code);
+  return json.data;
+}
+
+export const listMedia = (id: number, p: { moderation_status?: string; media_type?: string; sync_status?: string; tag?: string; q?: string; flagged?: string; page?: number; size?: number }) =>
   api<Page<Media>>(`/events/${id}/media` + qs(p));
 export const moderate = (id: number, action: 'APPROVE' | 'REJECT' | 'RESET', media_uids: string[], all_pending = false) =>
   api<{ updated: number }>(`/events/${id}/media/moderate`, { method: 'POST', body: { action, media_uids, all_pending } });

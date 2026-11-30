@@ -3,12 +3,12 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { Lightbox, MediaThumb } from '../../components/MediaViewer';
 import { Spinner } from '../../components/ui';
 import {
-  JoinResult, deleteMine, gallery as fetchGallery, getPublicEvent, joinEvent, loadGuestToken, myMedia,
-  resendCode, saveGuestToken, verifyCode,
+  JoinResult, deleteMine, findMe, gallery as fetchGallery, galleryTags, getPublicEvent, joinEvent, loadGuestToken, myMedia,
+  resendCode, saveGuestToken, toJpeg, verifyCode,
 } from '../../services/publicService';
 import { uploadFile } from '../../services/uploader';
 import { ApiError } from '../../services/api';
-import { GuestSession, Media, PublicEvent } from '../../types/models';
+import { GuestSession, Media, PublicEvent, TagCount } from '../../types/models';
 import { IdentificationField, IdentificationStatus, MediaType, ModerationStatus } from '../../types/enums';
 import { bytes, dateOnly, dateTime } from '../../utils/format';
 
@@ -185,7 +185,7 @@ export default function GuestEventPage() {
 
       <div className="mx-auto max-w-xl px-4 pb-16">
         {tab === 'gallery' && ev.gallery.open ? (
-          <GalleryView token={token} gt={gt} onOpen={(list, index) => setViewing({ list, index })} />
+          <GalleryView token={token} gt={gt} ev={ev} onOpen={(list, index) => setViewing({ list, index })} />
         ) : !canUpload ? (
           <Message title="Uploads are closed">{ev.not_accepting_reason}{ev.gallery.open ? ' You can still look through everyone’s photos.' : ''}</Message>
         ) : needsForm ? (
@@ -329,6 +329,49 @@ function Frame({ item, onRetry }: { item: Item; onRetry: () => void }) {
   );
 }
 
+/** "Find photos of me": consent, then a selfie that is downscaled in the browser and sent once. */
+function FindMe({ token, gt, onResults }: { token: string; gt: string | null; onResults: (m: Media[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true); setError(null);
+    try { onResults((await findMe(token, gt, await toJpeg(file))).items); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)}
+        className="mb-4 w-full rounded-xl border border-line bg-white px-4 py-3 text-left">
+        <span className="block font-semibold">Find photos of me</span>
+        <span className="block text-[13.5px] text-ink-soft">Take a selfie and we'll show the photos you appear in.</span>
+      </button>
+    );
+  }
+  return (
+    <div className="mb-4 space-y-3 rounded-xl bg-white p-4 shadow-sm">
+      <h2 className="text-[18px] font-bold">Find photos of me</h2>
+      <label className="flex items-start gap-3 text-[14px]">
+        <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+        <span>I agree that my selfie is compared with faces in this event's photos to find me. The selfie is used for this search only and isn't saved.</span>
+      </label>
+      {error && <p role="alert" className="text-[14px] text-danger">{error}</p>}
+      <label className={`flex w-full items-center justify-center rounded-xl px-5 py-3 font-semibold ${agreed && !busy ? 'cursor-pointer' : 'pointer-events-none opacity-50'}`}
+        style={{ background: 'var(--event)', color: 'var(--on-event)' }}>
+        <input type="file" accept="image/*" capture="user" className="sr-only" disabled={!agreed || busy}
+          onChange={(e) => { search(e.target.files?.[0]); e.target.value = ''; }} />
+        {busy ? 'Looking for you…' : 'Take or choose a selfie'}
+      </label>
+      <button type="button" className="text-[14px] text-ink-soft underline" onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
+
 function JoinForm({ ev, token, onJoined }: { ev: PublicEvent; token: string; onJoined: (r: JoinResult & { verification_required: false }) => void }) {
   const fields = ev.identification.status === IdentificationStatus.ACTIVE ? ev.identification.fields : [];
   const [v, setV] = useState({ name: '', email: '', phone: '', pin: '' });
@@ -394,27 +437,61 @@ function JoinForm({ ev, token, onJoined }: { ev: PublicEvent; token: string; onJ
   );
 }
 
-function GalleryView({ token, gt, onOpen }: { token: string; gt: string | null; onOpen: (list: Media[], index: number) => void }) {
+function GalleryView({ token, gt, ev, onOpen }: { token: string; gt: string | null; ev: PublicEvent; onOpen: (list: Media[], index: number) => void }) {
   const [items, setItems] = useState<Media[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tags, setTags] = useState<TagCount[]>([]);
+  const [tag, setTag] = useState<string | null>(null);
+  const [mine, setMine] = useState<Media[] | null>(null);
 
   const load = useCallback((p: number) => {
     setLoading(true);
-    fetchGallery(token, gt, p)
+    fetchGallery(token, gt, p, tag)
       .then((r) => { setItems((cur) => (p === 1 ? r.items : [...cur, ...r.items])); setTotal(r.total); setPage(p); })
       .catch((e) => setError(e.message)).finally(() => setLoading(false));
-  }, [token, gt]);
+  }, [token, gt, tag]);
   useEffect(() => { load(1); }, [load]);
+  useEffect(() => { if (ev.ai_tags) galleryTags(token, gt).then(setTags).catch(() => setTags([])); }, [token, gt, ev.ai_tags]);
 
   const latest = useMemo(() => items[0]?.date_created, [items]);
   if (error) return <Message title="The gallery isn't available">{error}</Message>;
+  if (mine) {
+    return (
+      <>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="text-[18px] font-bold">{mine.length ? `You're in ${mine.length} ${mine.length === 1 ? 'photo' : 'photos'}` : 'No photos of you yet'}</h2>
+          <button type="button" className="text-[14px] text-ink-soft underline" onClick={() => setMine(null)}>Back to everyone</button>
+        </div>
+        {mine.length === 0 && <p className="text-ink-soft">Try again later as more photos come in, or use a clearer, front-facing selfie.</p>}
+        <ul className="grid grid-cols-3 gap-1.5">
+          {mine.map((m, i) => (
+            <li key={m.media_uid}>
+              <button type="button" className="block w-full" onClick={() => onOpen(mine, i)}><MediaThumb m={m} className="aspect-square rounded" /></button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
   return (
     <>
-      {!loading && items.length === 0 && <Message title="Nothing here yet">Be the first to share a photo.</Message>}
-      {items.length > 0 && <p className="mb-2 text-[13px] text-ink-soft">{total} photos and videos, latest {dateTime(latest)}</p>}
+      {ev.face_search && <FindMe token={token} gt={gt} onResults={setMine} />}
+      {tags.length > 0 && (
+        <div className="-mx-4 mb-3 flex gap-1.5 overflow-x-auto px-4 pb-1" aria-label="Filter by tag">
+          {tags.slice(0, 20).map((t) => (
+            <button key={t.tag} type="button" onClick={() => setTag(tag === t.tag ? null : t.tag)} aria-pressed={tag === t.tag}
+              className="shrink-0 rounded-full border px-3 py-1 text-[13.5px]"
+              style={tag === t.tag ? { background: 'var(--event)', color: 'var(--on-event)', borderColor: 'transparent' } : { borderColor: '#DCDDE3', background: '#fff' }}>
+              {t.tag}
+            </button>
+          ))}
+        </div>
+      )}
+      {!loading && items.length === 0 && <Message title={tag ? `Nothing tagged “${tag}”` : 'Nothing here yet'}>{tag ? '' : 'Be the first to share a photo.'}</Message>}
+      {items.length > 0 && <p className="mb-2 text-[13px] text-ink-soft">{total} photos and videos{tag ? ` tagged “${tag}”` : ''}, latest {dateTime(latest)}</p>}
       <ul className="grid grid-cols-3 gap-1.5">
         {items.map((m, i) => (
           <li key={m.media_uid}>

@@ -45,6 +45,13 @@ export interface EventSettings {
   upload_closes_at: string | null;
   reject_duplicates: boolean;
   storage_connection_id: number | null;
+  slideshow_interval_seconds: number;
+  slideshow_show_qr: boolean;
+  slideshow_include_videos: boolean;
+  slideshow_show_captions: boolean;
+  ai_tagging_enabled: boolean;
+  ai_hold_flagged: boolean;
+  face_search_enabled: boolean;
 }
 
 export interface EventStats {
@@ -71,7 +78,8 @@ export interface EventDetail extends Omit<EventSummary, 'owner_name' | 'owner_em
   owner: { id: number; full_name: string; email: string; account_state: AccountState; account_valid_until: string | null };
   storage: { provider: string; id?: number; display_name?: string; account_label?: string; status?: string };
   accepting_uploads: boolean; not_accepting_reason: string | null;
-  links: { upload_url: string; embed_url: string; embed_html: string };
+  links: { upload_url: string; embed_url: string; embed_html: string; slideshow_url: string };
+  features: { ai_tagging_available: boolean; ai_tagging_note: string | null; face_search_available: boolean; face_search_note: string | null };
   stats: EventStats;
 }
 
@@ -79,8 +87,10 @@ export interface Media {
   media_uid: string; media_type: MediaType; mime_type: string; size_bytes: number;
   width: number | null; height: number | null; duration_seconds: number | null; caption: string | null;
   moderation_status: ModerationStatus; date_created: string;
-  thumb_url: string | null; file_url: string; download_url: string | null;
+  thumb_url: string | null; display_url: string; file_url: string; download_url: string | null;
   uploader_name?: string | null; is_mine?: boolean;
+  tags?: string[]; ai_description?: string | null; similarity?: number;
+  ai_status?: 'NONE' | 'PENDING' | 'DONE' | 'SKIPPED' | 'FAILED'; ai_flagged?: boolean; ai_flag_reason?: string | null; face_count?: number | null;
   id?: number; original_filename?: string;
   guest?: { guest_uid: string; display_name: string | null; email: string | null; phone_no: number | null };
   storage_provider?: string; sync_status?: SyncStatus; sync_error?: string | null; has_local_copy?: boolean;
@@ -130,7 +140,22 @@ export interface PublicEvent {
   moderation_mode: ModerationMode; upload_opens_at: string | null; upload_closes_at: string | null;
   accepting_uploads: boolean; not_accepting_reason: string | null;
   gallery: { visibility: GalleryVisibility; available_from: string | null; open: boolean };
+  face_search: boolean;
+  ai_tags: boolean;
   guest: GuestSession | null;
+}
+
+export interface TagCount { tag: string; count: number }
+
+export interface SlideItem {
+  id: number; media_uid: string; media_type: MediaType; display_url: string; file_url: string | null;
+  duration_seconds: number | null; caption: string | null; uploader_name: string | null; date_created: string;
+}
+
+export interface SlideshowFeed {
+  event: { title: string; venue: string | null; event_code: string; theme_color: string; upload_url: string; qr_url: string; accepting_uploads: boolean };
+  settings: { interval_seconds: number; show_qr: boolean; include_videos: boolean; show_names: boolean; show_captions: boolean };
+  items: SlideItem[]; cursor: number; total: number;
 }
 
 export interface GuestSession {

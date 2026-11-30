@@ -15,6 +15,22 @@ Built to be dropped into other projects (events platforms, ticketing, venues) th
 | Guests | Scan → upload page. Pick many files or take a photo/video directly. Large videos upload in resumable chunks (a dropped connection carries on where it stopped). See their own uploads, and the shared gallery if the host allows it. |
 | Hosts | Events with a QR code (PNG/SVG), printable A4 poster and table cards, embed code. Review/approve uploads, lightbox, bulk actions, ZIP download with a CSV of who sent what. Guest list with blocking. Connect a cloud drive. |
 | Admins | Hosts with **access start/end dates**, plans (limits per host), integrating platforms with API keys and webhooks, audit log. |
+| The venue | A **live slideshow** link for a TV or projector: approved photos loop, new uploads appear within seconds with a "Just shared" badge, and a QR card invites more guests. Its own unguessable link, no login. |
+
+### Optional smart features (off until the server and the host switch them on)
+
+- **AI tagging (Claude).** Each upload gets search tags ("first dance", "cake", "group photo"), a one-line description and a
+  family-friendly check. Uploads flagged as unsuitable are held for review even on auto-publish events. Hosts search and
+  filter by tag; guests can filter the gallery by tag. Uses `claude-opus-5-5` at low effort with structured output, sends a
+  1024px copy (never the original), and has server-side refusal fallback enabled. Roughly a few tenths of a US cent per photo.
+- **Face search ("Find photos of me").** Guests tick a consent box and take a selfie; they see the gallery photos they
+  appear in. Hosts can search by any photo too. Runs locally with OpenCV (YuNet detector + SFace recognizer); nothing is sent
+  to a third party. Selfies are processed in memory and never stored.
+
+> **Face prints are biometric data.** Under Kenya's Data Protection Act 2019 (and GDPR) that is sensitive personal data.
+> Face search is opt-in per event, requires consent for each search, only searches photos the guest can already see, and
+> deletes every face print of an event when the host switches it off (and each print when its photo is deleted). Tell
+> guests before the event, for example on the poster, and record the purpose in your privacy notice.
 
 ### Everything configurable per event
 
@@ -32,6 +48,8 @@ Built to be dropped into other projects (events platforms, ticketing, venues) th
 | Time window | uploads open at / close at |
 | Duplicates | reject identical files (SHA-256) |
 | Storage | this server only, or a connected cloud drive |
+| Slideshow | seconds per photo, show QR, include videos, show captions |
+| Smart features | AI tagging (+ hold flagged uploads), face search |
 
 Limits stack: **server (`conf.xml`) ≥ plan ≥ event**. An event can never be looser than its host's plan.
 File types are checked from the file's bytes, not its name or the browser's MIME type.
@@ -94,6 +112,8 @@ Things you will want to change for production:
 | `MESSAGING/SMS MODE="HTTP"` | Any HTTP SMS gateway; `BODY_TEMPLATE` gets `{phone}` and `{message}` |
 | `STORAGE/GOOGLE_DRIVE` etc. | `ENABLED="YES"` + OAuth client id/secret |
 | `LIMITS/*` | Server-wide ceilings |
+| `AI_TAGGING` | `ENABLED="YES"` + `API_KEY` (or `ANTHROPIC_API_KEY` in the environment). `MAX_PER_MINUTE` caps API calls |
+| `FACE_SEARCH` | `ENABLED="YES"` after running `backend/scripts/download-face-models.sh` (≈39 MB, checksummed) |
 
 Behind nginx, allow large bodies for chunk uploads (`client_max_body_size 40m;`) and keep the default chunk size (5 MB).
 
@@ -110,7 +130,20 @@ Files land in `EventDrop/<Event name (CODE)>/`. Copies are made by a background 
 the sync status of every file. **iCloud Drive is not supported:** Apple has no API that lets a server write into a
 user's iCloud Drive. iPhone users can connect any of the three above, or use **Download all**.
 
+### Smart features setup
+
+```bash
+backend/scripts/download-face-models.sh
+```
+
+Then in `conf.xml` set `<FACE_SEARCH ENABLED="YES" .../>` and/or `<AI_TAGGING ENABLED="YES">` with an Anthropic API key
+in `<API_KEY TYPE="CLEARTEXT">` (encrypted on the next start like every other secret). Restart; hosts then see the
+switches under **Event → Settings → Smart features**. `PROVIDER="MOCK"` labels everything with fixed tags without
+calling the API, for testing.
+
 ## Integrating with another platform
+
+For Java projects, use the client library in [`client/`](client/README.md) instead of raw HTTP.
 
 1. Admin → **Integrations → Add platform** (gives a webhook signing secret) → **Create key** (gives an API key).
 2. Call the API with header `X-API-Key: edk_...`. A platform only sees the hosts and events it created.
@@ -163,6 +196,10 @@ Auth: `Authorization: Bearer <jwt>` (dashboard users) or `X-API-Key` (platforms)
 | POST | `/events/{id}/media/delete` `{media_uids}` · `/events/{id}/media/download-link` `{moderation_status}` | 〃 |
 | GET | `/events/{id}/guests` · POST `/events/{id}/guests/{guestId}/block` `{blocked}` | 〃 |
 | POST | `/events/{id}/storage/sync` (copy existing files to the event's drive) | 〃 |
+| POST | `/events/{id}/rotate-slideshow-token` · GET `/events/{id}/tags` · POST `/events/{id}/ai/retag` | 〃 |
+| POST | `/events/{id}/face-search` (raw image body) | 〃 |
+| GET | `/public/slideshow/{slideshow_token}?after_id=` (venue screen feed) | anyone with the link |
+| GET | `/public/events/{token}/tags` · POST `/public/events/{token}/face-search?consent=true` (raw image body) | guests |
 | GET | `/storage/providers` · `/storage/connections` · POST `/storage/oauth/{provider}/start` · DELETE `/storage/connections/{id}` | users |
 | GET/POST | `/webhooks/deliveries` · `/webhooks/deliveries/{id}/retry` | admin, API key |
 | — | `/public/events/{token}` + `/join`, `/verify`, `/resend-otp`, `/me`, `/uploads`, `/gallery`, `/my-media`, `/qr` | guests |
@@ -174,7 +211,7 @@ tags and support HTTP Range (video seeking).
 ### Webhooks
 
 Events: `event.created`, `event.updated`, `event.status_changed`, `guest.joined`, `media.uploaded`, `media.approved`,
-`media.rejected`, `media.deleted`, `media.synced`. Failed deliveries retry with exponential back-off.
+`media.rejected`, `media.deleted`, `media.synced`, `media.tagged`. Failed deliveries retry with exponential back-off.
 
 ```json
 { "id": "whd_...", "type": "media.uploaded", "created_at": "2026-12-12T18:04:11Z",
@@ -211,9 +248,18 @@ cd backend && mvn test
 python3 backend/scripts/e2e_test.py --log server.log --media <dir with photo1.jpg photo2.png clip.mp4 long.mp4 fake.jpg>
 ```
 
+```bash
+python3 backend/scripts/e2e_features_test.py --faces <dir with face photos> --media <dir>
+```
+
+```bash
+cd client && mvn test
+```
+
 The end-to-end script runs 56 checks against a live server: OTP join, chunked uploads, every limit, duplicate and
 fake-file rejection, moderation, gallery visibility, Range requests, ZIP export, tenant isolation, SSO, webhook
-signatures and account expiry.
+signatures and account expiry. The features script (35 checks) covers AI tags and flag holds, display copies, face
+search accuracy, consent and privacy rules, and the slideshow feed.
 
 ## Layout
 
@@ -233,10 +279,12 @@ backend/
     workers/                    cloud sync, webhook delivery, housekeeping
   src/main/resources/db/migration/  V1__init.sql (+ index.txt)
   flexicore-shim/               stand-in Flexicore beans
+client/                         Java client library (eventdrop-client)
 frontend/
   src/pages/guest/              the page the QR code opens
   src/pages/event/              Share, Uploads, Guests, Settings tabs
   src/pages/admin/              Hosts, Plans, Integrations
+  src/pages/show/               the venue slideshow
   src/services/uploader.ts      resumable chunked uploader
 docs/skill-update/              collins-java-stack skill with CLEARTEXT instead of PLAIN
 ```

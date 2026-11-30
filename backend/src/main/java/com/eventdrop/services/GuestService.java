@@ -74,6 +74,8 @@ public final class GuestService {
                 .putValue("visibility", s.get("gallery_visibility"))
                 .putValue("available_from", s.get("gallery_available_from"))
                 .putValue("open", b.galleryOpenFor(guest != null)));
+        v.put("face_search", b.faceSearchOn());
+        v.put("ai_tags", b.aiTaggingOn());
         v.put("guest", guest == null ? null : guestView(b, guest));
         return Results.ok(v);
     }

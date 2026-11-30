@@ -34,6 +34,7 @@ export default function SettingsTab({ ev, onChange }: { ev: EventDetail; onChang
     max_guests: String(ev.settings.max_guests ?? ''),
     upload_opens_at: toLocalInput(ev.settings.upload_opens_at), upload_closes_at: toLocalInput(ev.settings.upload_closes_at),
     gallery_available_from: toLocalInput(ev.settings.gallery_available_from),
+    slideshow_interval_seconds: String(ev.settings.slideshow_interval_seconds ?? 8),
   });
   const [pin, setPin] = useState('');
   const [conns, setConns] = useState<StorageConnection[]>([]);
@@ -64,7 +65,12 @@ export default function SettingsTab({ ev, onChange }: { ev: EventDetail; onChang
         max_files_per_guest: numOrNull(lim.max_files_per_guest), max_bytes_per_guest: fromMB(lim.max_mb_per_guest),
         max_total_files: numOrNull(lim.max_total_files), max_total_bytes: fromMB(lim.max_total_mb), max_guests: numOrNull(lim.max_guests),
         upload_opens_at: fromLocalInput(lim.upload_opens_at), upload_closes_at: fromLocalInput(lim.upload_closes_at),
+        slideshow_interval_seconds: numOrNull(lim.slideshow_interval_seconds) ?? 8,
+        slideshow_show_qr: s.slideshow_show_qr, slideshow_include_videos: s.slideshow_include_videos,
+        slideshow_show_captions: s.slideshow_show_captions, ai_hold_flagged: s.ai_hold_flagged,
       };
+      if (s.ai_tagging_enabled !== ev.settings.ai_tagging_enabled) settings.ai_tagging_enabled = s.ai_tagging_enabled;
+      if (s.face_search_enabled !== ev.settings.face_search_enabled) settings.face_search_enabled = s.face_search_enabled;
       if (ownsEvent) settings.storage_connection_id = s.storage_connection_id;
       if (pin.trim()) settings.access_pin = pin.trim();
       const updated = await updateEvent(ev.id, {
@@ -198,6 +204,50 @@ export default function SettingsTab({ ev, onChange }: { ev: EventDetail; onChang
           <Field label="Stop accepting uploads at" hint="Empty: until you close the event."><input className="input" type="datetime-local" value={lim.upload_closes_at} onChange={(e) => setLim({ ...lim, upload_closes_at: e.target.value })} /></Field>
         </div>
         <Toggle checked={s.reject_duplicates} onChange={(v) => set('reject_duplicates', v)} label="Skip duplicates" hint="If the exact same file was already uploaded, it isn't stored twice." />
+      </Section>
+
+      <Section title="Slideshow" intro="For the screen at the venue. Only approved uploads are shown.">
+        <div className="max-w-xs">
+          <Field label="Seconds per photo" hint="Between 3 and 120. Videos play to the end (up to 30 seconds).">
+            <input className="input" inputMode="numeric" value={lim.slideshow_interval_seconds}
+              onChange={(e) => setLim({ ...lim, slideshow_interval_seconds: e.target.value.replace(/[^0-9]/g, '') })} />
+          </Field>
+        </div>
+        <div className="grid gap-1 sm:grid-cols-2">
+          <Toggle checked={s.slideshow_show_qr} onChange={(v) => set('slideshow_show_qr', v)} label="Show the QR code on screen" hint="Invites more guests to share while uploads are open." />
+          <Toggle checked={s.slideshow_include_videos} onChange={(v) => set('slideshow_include_videos', v)} label="Include videos" hint="Played without sound." />
+          <Toggle checked={s.slideshow_show_captions} onChange={(v) => set('slideshow_show_captions', v)} label="Show captions" />
+        </div>
+        <p className="text-[13px] text-ink-soft">Names appear on screen when “Show who uploaded each item” is on.</p>
+      </Section>
+
+      <Section title="Smart features" intro="Optional. Both work in the background after each upload.">
+        <div>
+          <Toggle checked={s.ai_tagging_enabled} disabled={!ev.features.ai_tagging_available && !s.ai_tagging_enabled}
+            onChange={(v) => set('ai_tagging_enabled', v)} label="Describe and tag uploads with AI"
+            hint={ev.features.ai_tagging_available
+              ? 'Adds searchable tags like “first dance” or “cake” and a short description. Existing uploads are tagged too.'
+              : ev.features.ai_tagging_note} />
+          {s.ai_tagging_enabled && (
+            <div className="ml-12">
+              <Toggle checked={s.ai_hold_flagged} onChange={(v) => set('ai_hold_flagged', v)} label="Hold uploads the AI flags as unsuitable"
+                hint="They wait in Uploads for you to review, even when uploads publish straight away." />
+            </div>
+          )}
+        </div>
+        <div>
+          <Toggle checked={s.face_search_enabled} disabled={!ev.features.face_search_available && !s.face_search_enabled}
+            onChange={(v) => set('face_search_enabled', v)} label="Let guests find photos of themselves"
+            hint={ev.features.face_search_available
+              ? 'Guests take a selfie and see the gallery photos they appear in. Selfies are not stored.'
+              : ev.features.face_search_note} />
+          {s.face_search_enabled && (
+            <p className="ml-12 mt-1 rounded-md bg-safelight-tint px-3 py-2 text-[13px] text-safelight-ink">
+              Faces in uploads are turned into face prints, which are biometric data. Tell guests before the event (for example on the poster).
+              Switching this off deletes every face print for this event. Guests only see photos the gallery already shows them.
+            </p>
+          )}
+        </div>
       </Section>
 
       <Section title="Where files are kept" intro="Files are always kept on this server. You can also have them copied into your own cloud drive.">

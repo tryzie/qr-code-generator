@@ -22,7 +22,8 @@ Built to be dropped into other projects (events platforms, ticketing, venues) th
 - **AI tagging (Claude).** Each upload gets search tags ("first dance", "cake", "group photo"), a one-line description and a
   family-friendly check. Uploads flagged as unsuitable are held for review even on auto-publish events. Hosts search and
   filter by tag; guests can filter the gallery by tag. Uses `claude-opus-5-5` at low effort with structured output, sends a
-  1024px copy (never the original), and has server-side refusal fallback enabled. Roughly a few tenths of a US cent per photo.
+  1024px copy (never the original), and has server-side refusal fallback enabled. Expect roughly 1-2 US cents per photo
+  with `claude-opus-5-5` (estimate, not yet measured); `MODEL` in conf.xml can point at a cheaper Claude model.
 - **Face search ("Find photos of me").** Guests tick a consent box and take a selfie; they see the gallery photos they
   appear in. Hosts can search by any photo too. Runs locally with OpenCV (YuNet detector + SFace recognizer); nothing is sent
   to a third party. Selfies are processed in memory and never stored.
